@@ -231,3 +231,43 @@ test("unknown intent type fails", () => {
   assert.equal(r.valid, false);
   assert.match(r.error!, /Unknown/);
 });
+
+const ACCOUNT_SETTINGS: Record<string, unknown> = {
+  home_domain: "example.com",
+  inflation_destination: VALID_ACCOUNT,
+  signer: { key: VALID_ACCOUNT, weight: 1 },
+  thresholds: { low: 1, medium: 2, high: 3, master: 4 },
+  set_flags: [1, 2],
+  clear_flags: [1],
+};
+
+test("account_settings with each supported setting passes", () => {
+  for (const [setting, value] of Object.entries(ACCOUNT_SETTINGS)) {
+    const r = IntentValidator.validate({ type: "account_settings", setting, value, reason: "test" });
+    assert.equal(r.valid, true, `${setting} should be valid: ${r.error}`);
+  }
+});
+
+test("account_settings setting is trimmed and lowercased like the builder", () => {
+  for (const setting of ["HOME_DOMAIN", " home_domain "]) {
+    const r = IntentValidator.validate({ type: "account_settings", setting, value: "example.com", reason: "test" });
+    assert.equal(r.valid, true, `${setting} should be valid: ${r.error}`);
+  }
+});
+
+test("account_settings with unknown setting fails and names it", () => {
+  for (const setting of ["explode", "max_limit", "enabled"]) {
+    const r = IntentValidator.validate({ type: "account_settings", setting, value: "x", reason: "test" });
+    assert.equal(r.valid, false);
+    assert.match(r.error!, /unknown account_settings/);
+    assert.match(r.error!, new RegExp(setting));
+  }
+});
+
+test("account_settings with empty or whitespace setting fails", () => {
+  for (const setting of ["", "   "]) {
+    const r = IntentValidator.validate({ type: "account_settings", setting, value: "x", reason: "test" });
+    assert.equal(r.valid, false);
+    assert.match(r.error!, /setting/);
+  }
+});
