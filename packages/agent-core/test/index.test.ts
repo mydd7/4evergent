@@ -249,7 +249,7 @@ test("account_settings with each supported setting passes", () => {
 });
 
 test("account_settings setting is trimmed and lowercased like the builder", () => {
-  for (const setting of ["HOME_DOMAIN", " home_domain "]) {
+  for (const setting of ["HOME_DOMAIN", " home_domain ", " Home_Domain "]) {
     const r = IntentValidator.validate({ type: "account_settings", setting, value: "example.com", reason: "test" });
     assert.equal(r.valid, true, `${setting} should be valid: ${r.error}`);
   }
@@ -260,14 +260,15 @@ test("account_settings with unknown setting fails and names it", () => {
     const r = IntentValidator.validate({ type: "account_settings", setting, value: "x", reason: "test" });
     assert.equal(r.valid, false);
     assert.match(r.error!, /unknown account_settings/);
-    assert.match(r.error!, new RegExp(setting));
+    assert.ok(r.error?.includes(setting));
   }
 });
 
-test("account_settings with empty or whitespace setting fails", () => {
-  for (const setting of ["", "   "]) {
-    const r = IntentValidator.validate({ type: "account_settings", setting, value: "x", reason: "test" });
+test("account_settings rejects blank and non-string setting names", () => {
+  for (const setting of ["", "   ", null, 1, {}, ["home_domain"]]) {
+    const intent = { type: "account_settings", setting, value: "x", reason: "test" } as AgentIntent;
+    const r = IntentValidator.validate(intent);
     assert.equal(r.valid, false);
-    assert.match(r.error!, /setting/);
+    assert.match(r.error!, /setting field required/);
   }
 });

@@ -119,29 +119,22 @@ function validateContractCall(intent: AgentIntent): { valid: boolean; error?: st
   return { valid: true };
 }
 
-/**
- * The settings `StellarTransactionBuilder.resolveAccountSettingsOptions`
- * understands. Keep in sync with that switch: an unknown setting would pass
- * this gate and fail only at transaction construction, after policy evaluation
- * and possibly an approval.
- */
-const VALID_ACCOUNT_SETTINGS = [
+const VALID_ACCOUNT_SETTINGS: readonly string[] = [
   "home_domain",
   "inflation_destination",
   "signer",
   "thresholds",
   "set_flags",
   "clear_flags",
-] as const;
+];
 
 function validateAccountSettings(intent: AgentIntent): { valid: boolean; error?: string } {
   if (intent.type !== "account_settings") return { valid: false, error: "not account_settings" };
-  if (!intent.setting || intent.setting.trim().length === 0) {
+  const setting = typeof intent.setting === "string" ? intent.setting.trim().toLowerCase() : "";
+  if (!setting) {
     return { valid: false, error: "setting field required" };
   }
-  // The builder trims and lowercases before matching, so mirror that here.
-  const setting = intent.setting.trim().toLowerCase();
-  if (!(VALID_ACCOUNT_SETTINGS as readonly string[]).includes(setting)) {
+  if (!VALID_ACCOUNT_SETTINGS.includes(setting)) {
     return {
       valid: false,
       error: `unknown account_settings setting: ${intent.setting} (valid: ${VALID_ACCOUNT_SETTINGS.join(", ")})`,
