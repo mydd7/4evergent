@@ -132,7 +132,8 @@ function run(
     ${prelude}
     await import(${JSON.stringify(cliUrl)});
   `;
-  const wrapperPath = CLI.replace(/\.ts$/, ".mock-wrapper.mts");
+  // Each generated source needs a distinct URL for V8 coverage merging.
+  const wrapperPath = path.join(path.dirname(fileURLToPath(import.meta.url)), `.cli-wrapper-${crypto.randomUUID()}.mts`);
   rmSync(requestsPath, { force: true });
   writeFileSync(wrapperPath, wrapper);
   try {

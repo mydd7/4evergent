@@ -1,13 +1,20 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams, useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { useAgentNames, resolveAgentName } from '../agentNames';
-import { describeApiError } from '../apiErrors';
 import { useApiResource } from '../useApiResource';
 import type { ActivityRecord, ExecutionRecord } from '../types';
 import { AgentName, Skeleton, EmptyState, IntentAmount, DetailCard, Section, StatusBadge, Address, LifecycleTrail, getLifecycleState } from '../components';
 
 const STROOPS_PER_XLM = 10_000_000n;
+const EXECUTION_PAGE_SIZE = 50;
+const MAX_EXECUTION_PAGES = 20;
+
+type RelatedExecutions = {
+  key: string;
+  items: ExecutionRecord[];
+  state: 'loading' | 'complete' | 'incomplete';
+};
 
 function formatStroopsAsXlm(fee: string): string {
   const trimmed = fee.trim();
@@ -23,8 +30,8 @@ function formatStroopsAsXlm(fee: string): string {
 export default function ActivityDetail() {
   const { agentId, activityId } = useParams<{ agentId: string; activityId: string }>();
   const navigate = useNavigate();
-  const [executions, setExecutions] = useState<ExecutionRecord[]>([]);
-  const [executionsError, setExecutionsError] = useState<string | null>(null);
+  const [related, setRelated] = useState<RelatedExecutions | null>(null);
+  const [lookupAttempt, setLookupAttempt] = useState(0);
   const agentNames = useAgentNames();
 
   const { data: activity, loading, error, reload: retry } = useApiResource<ActivityRecord | null>(
@@ -39,22 +46,36 @@ export default function ActivityDetail() {
     },
   );
 
-  const loadExecutions = useCallback(() => {
-    if (!agentId || !activityId) return;
-    setExecutionsError(null);
-    api.listAgentExecutions(agentId)
-      .then((r2) => {
-        setExecutions(r2.executions.filter((e: ExecutionRecord) => e.activityId === activityId));
-      })
-      .catch((e: any) => {
-        setExecutionsError(describeApiError(e, 'Failed to load related executions'));
-      });
-  }, [agentId, activityId]);
-
   useEffect(() => {
-    if (!agentId || !activityId || !activity) return;
-    loadExecutions();
-  }, [agentId, activityId, activity, loadExecutions]);
+    if (!agentId || !activityId) return;
+    let cancelled = false;
+    const key = JSON.stringify([agentId, activityId]);
+    const items = new Map<string, ExecutionRecord>();
+    setRelated({ key, items: [], state: 'loading' });
+    async function load() {
+      let offset = 0;
+      try {
+        for (let page = 0; page < MAX_EXECUTION_PAGES; page++) {
+          const result = await api.listAgentExecutions(agentId!, EXECUTION_PAGE_SIZE, offset);
+          if (cancelled) return;
+          for (const execution of result.executions) {
+            if (execution.activityId === activityId) items.set(execution.id, execution);
+          }
+          if (!result.hasMore) {
+            setRelated({ key, items: [...items.values()], state: 'complete' });
+            return;
+          }
+          if (result.executions.length === 0) break;
+          offset += result.executions.length;
+        }
+      } catch {
+        // Preserve any matches already found and report the incomplete lookup.
+      }
+      if (!cancelled) setRelated({ key, items: [...items.values()], state: 'incomplete' });
+    }
+    void load();
+    return () => { cancelled = true; };
+  }, [agentId, activityId, lookupAttempt]);
 
   if (loading) return <Skeleton label="Loading activity..." />;
   if (error) return <EmptyState title="Failed to load activity" message={error} error={true} actionLabel="Retry" onAction={retry} />;
@@ -64,6 +85,8 @@ export default function ActivityDetail() {
 
   const policyDecision = activity.policyDecision;
   const lifecycle = getLifecycleState({ kind: 'activity', record: activity });
+  const currentRelated = related?.key === JSON.stringify([agentId, activityId]) ? related : null;
+  const executions = currentRelated?.items ?? [];
 
   return (
     <section>
@@ -146,18 +169,17 @@ export default function ActivityDetail() {
         </Section>
       )}
 
-      {executionsError ? (
-        <Section title="Related Executions">
-          <EmptyState
-            title="Failed to load related executions"
-            message={executionsError}
-            error={true}
-            actionLabel="Retry"
-            onAction={loadExecutions}
-          />
-        </Section>
-      ) : executions.length > 0 && (
-        <Section title={`Related Executions (${executions.length})`}>
+      <Section title={`Related Executions (${executions.length})`}>
+        {(!currentRelated || currentRelated.state === 'loading') && <p className="muted">Loading related executions...</p>}
+        {currentRelated?.state === 'complete' && executions.length === 0 && (
+          <p className="muted">No executions exist for this activity.</p>
+        )}
+        {currentRelated?.state === 'incomplete' && (
+          <p role="alert">The related execution lookup could not be completed.{' '}
+            <button className="btn btn-ghost btn-sm" onClick={() => setLookupAttempt((n) => n + 1)}>Retry lookup</button>
+          </p>
+        )}
+        {executions.length > 0 && (
           <table className="table">
             <thead>
               <tr>
@@ -180,8 +202,8 @@ export default function ActivityDetail() {
               ))}
             </tbody>
           </table>
-        </Section>
-      )}
+        )}
+      </Section>
     </section>
   );
 }

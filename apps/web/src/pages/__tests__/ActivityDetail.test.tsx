@@ -15,6 +15,11 @@ vi.mock('../../api', () => ({
   api: { activityDetail: mockApi.activityDetail, listAgentExecutions: mockApi.listAgentExecutions },
 }));
 
+vi.mock('../../agentNames', () => ({
+  useAgentNames: () => ({}),
+  resolveAgentName: (id: string) => id,
+}));
+
 function renderDetail() {
   return render(
     <MemoryRouter initialEntries={['/agents/agent-a/activity/act-1']}>
@@ -44,7 +49,8 @@ function makeActivity(): any {
 
 describe('ActivityDetail', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
+    mockApi.activityDetail.mockResolvedValue({ activity: makeActivity() });
     mockApi.listAgentExecutions.mockResolvedValue({ executions: [] });
   });
 
@@ -127,30 +133,6 @@ describe('ActivityDetail', () => {
     expect(current).toHaveTextContent('Confirmation');
   });
 
-  it('renders inline error and retry when related executions fail to load', async () => {
-    mockApi.activityDetail.mockResolvedValue({ activity: makeActivity() });
-    mockApi.listAgentExecutions.mockRejectedValueOnce(new Error('Executions unavailable'));
-    renderDetail();
-
-    await waitFor(() => {
-      expect(screen.getByText('Failed to load related executions')).toBeInTheDocument();
-    });
-    expect(screen.getByText('Executions unavailable')).toBeInTheDocument();
-    // Activity detail itself remains visible
-    expect(screen.getByText('act-1')).toBeInTheDocument();
-
-    mockApi.listAgentExecutions.mockResolvedValueOnce({
-      executions: [{ id: 'exec-12345678', activityId: 'act-1', status: 'confirmed', createdAt: '2026-01-01T00:00:00Z' }],
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-
-    await waitFor(() => {
-      expect(screen.getByText('Related Executions (1)')).toBeInTheDocument();
-    });
-    expect(mockApi.listAgentExecutions).toHaveBeenCalledTimes(2);
-    expect(mockApi.activityDetail).toHaveBeenCalledTimes(1);
-  });
-
   it('renders simulation fee in XLM alongside stroops', async () => {
     const activity = makeActivity();
     activity.simulationResult.fee = '100';
@@ -169,5 +151,49 @@ describe('ActivityDetail', () => {
     await waitFor(() => {
       expect(screen.getByText('1 XLM (10000000 stroops)')).toBeInTheDocument();
     });
+  });
+  it('shows the execution beyond the first 50 results', async () => {
+    const executions = Array.from({ length: 60 }, (_, i) => ({
+      id: `exec-${String(i).padStart(2, '0')}`,
+      activityId: i === 59 ? 'act-1' : `other-${i}`,
+      status: 'submitted', createdAt: '2026-01-01T00:00:00Z',
+    }));
+    mockApi.listAgentExecutions.mockImplementation(async (_agent: string, limit: number, offset: number) => ({
+      executions: executions.slice(offset, offset + limit),
+      hasMore: offset + limit < executions.length,
+    }));
+    renderDetail();
+    expect(await screen.findByText('exec-59')).toBeInTheDocument();
+    expect(screen.getByText('Related Executions (1)')).toBeInTheDocument();
+    expect(mockApi.listAgentExecutions).toHaveBeenCalledTimes(2);
+    expect(mockApi.listAgentExecutions).toHaveBeenLastCalledWith('agent-a', 50, 50);
+  });
+
+  it('shows an explicit empty state after a complete lookup', async () => {
+    mockApi.listAgentExecutions.mockResolvedValue({ executions: [], hasMore: false });
+    renderDetail();
+    expect(await screen.findByText('No executions exist for this activity.')).toBeInTheDocument();
+    expect(screen.getByText('Related Executions (0)')).toBeInTheDocument();
+  });
+
+  it('reports a failed page as incomplete and allows retry', async () => {
+    mockApi.listAgentExecutions.mockResolvedValueOnce({ executions: [{ id: 'other', activityId: 'other' }], hasMore: true })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ executions: [], hasMore: false });
+    renderDetail();
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be completed');
+    expect(screen.queryByText('No executions exist for this activity.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('Retry lookup'));
+    expect(await screen.findByText('No executions exist for this activity.')).toBeInTheDocument();
+  });
+
+  it('stops at the page bound without claiming no executions exist', async () => {
+    mockApi.listAgentExecutions.mockImplementation(async (_agent: string, _limit: number, offset: number) => ({
+      executions: [{ id: `other-${offset}`, activityId: 'other' }], hasMore: true,
+    }));
+    renderDetail();
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('could not be completed'));
+    expect(mockApi.listAgentExecutions).toHaveBeenCalledTimes(20);
+    expect(screen.queryByText('No executions exist for this activity.')).not.toBeInTheDocument();
   });
 });

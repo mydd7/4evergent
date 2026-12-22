@@ -303,6 +303,7 @@ export async function createApiServer(options: ServerOptions) {
     activityStore: store,
     approvalStore: approvals,
     scheduleStore: schedules,
+    agentStore,
     agents: agents as Map<string, { id: string; ownerId: string }>,
   };
   const authorizationService: AuthorizationService =

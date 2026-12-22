@@ -102,7 +102,7 @@ test("list endpoints clamp valid oversized limits to their existing max (100 or 
     // Seed > 100 items in activityStore (max 100) and approvalStore (max 200)
     const now = new Date().toISOString();
     for (let i = 0; i < 105; i++) {
-      await server.activityStore.record({
+      await server.store.record({
         id: `act-${i}`,
         agentId,
         ownerId: OWNER,
@@ -124,7 +124,7 @@ test("list endpoints clamp valid oversized limits to their existing max (100 or 
     }
 
     for (let i = 0; i < 205; i++) {
-      await server.approvalStore.create({
+      await server.approvals.record({
         id: `appr-${i}`,
         agentId,
         ownerId: OWNER,
